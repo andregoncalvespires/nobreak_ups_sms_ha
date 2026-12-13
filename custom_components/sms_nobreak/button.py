@@ -10,10 +10,10 @@ from homeassistant.components.button import ButtonEntity, ButtonEntityDescriptio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .entity import build_device_info
 from .coordinator import SmsNobreakApi, SmsNobreakCoordinator
 
 
@@ -68,11 +68,7 @@ class SmsButton(ButtonEntity):
         self._coordinator = coordinator
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            manufacturer="SMS",
-        )
+        self._attr_device_info = build_device_info(entry, coordinator)
 
     async def async_press(self) -> None:
         try:

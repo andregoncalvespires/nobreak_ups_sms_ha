@@ -1,4 +1,4 @@
-"""Serial API client and DataUpdateCoordinator for the SMS Nobreak integration."""
+"""Serial API client and DataUpdateCoordinator for the Nobreak integration."""
 from __future__ import annotations
 
 import logging
@@ -8,20 +8,11 @@ from datetime import timedelta
 import serial
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import (
-    CMD_STATUS,
-    CMD_STOP_TEST,
-    CMD_TEST,
-    CMD_TEST_UNTIL_LOW,
-    DOMAIN,
-    STATUS_FRAME_LENGTH,
-    TEST_10S_PARAMS,
-    TEST_5M_PARAMS,
-)
-from .protocol import UpsStatus, build_command, parse_status
+from .const import DOMAIN
+from .models import UpsModel
+from .protocols import ProtocolError, UpsProtocol, UpsStatus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,11 +30,15 @@ class SmsNobreakApi:
     read/write calls on its own, and two threads hitting the port at once
     is exactly what produces pyserial's "device disconnected or multiple
     access on port" error.
+
+    The frames and the reply format come from ``protocol``, so the same
+    class drives every supported UPS family.
     """
 
-    def __init__(self, port: str, baudrate: int) -> None:
+    def __init__(self, port: str, baudrate: int, protocol: UpsProtocol) -> None:
         self._port = port
         self._baudrate = baudrate
+        self._protocol = protocol
         self._conn: serial.Serial | None = None
         self._lock = threading.Lock()
 
@@ -62,11 +57,11 @@ class SmsNobreakApi:
     def _write_only(self, frame: bytes) -> None:
         """Send a command that has no synchronous status-shaped reply.
 
-        Used for the test/stop commands: the original Node-RED flow never
-        paired these with a read either, only the status query is
-        request/response. Not blocking on a read here also shrinks the
-        window in which a concurrent status poll could collide with this
-        call.
+        Used for the test/stop commands, which are fire-and-forget; only the
+        status query is request/response. Not blocking on a read here also
+        shrinks the window in which a concurrent status poll could collide
+        with this call. Any stray reply is discarded by the input-buffer
+        reset that precedes the next status query.
         """
         with self._lock:
             try:
@@ -76,38 +71,35 @@ class SmsNobreakApi:
                 self.close()
                 raise
 
-    def _send(self, frame: bytes) -> bytes:
-        """Write a command and read back a status-length reply. Only used
-        for the status query, which is the one command that actually
-        replies synchronously."""
+    def _request_status(self) -> bytes:
         with self._lock:
             try:
                 conn = self._ensure_open()
                 conn.reset_input_buffer()
-                conn.write(frame)
-                return conn.read(STATUS_FRAME_LENGTH)
+                conn.write(self._protocol.frame_status())
+                return self._protocol.read_response(conn)
             except serial.SerialException:
                 self.close()
                 raise
 
     def query_status(self) -> UpsStatus:
-        raw = self._send(build_command(CMD_STATUS))
-        status = parse_status(raw)
-        if status is None:
-            raise UpdateFailed(f"Resposta inválida ou vazia do nobreak: {raw!r}")
-        return status
+        raw = self._request_status()
+        try:
+            return self._protocol.parse_status(raw)
+        except ProtocolError as err:
+            raise UpdateFailed(f"Resposta inválida ou vazia do nobreak: {err}") from err
 
     def start_test_10s(self) -> None:
-        self._write_only(build_command(CMD_TEST, TEST_10S_PARAMS))
+        self._write_only(self._protocol.frame_test_10s())
 
     def start_test_5m(self) -> None:
-        self._write_only(build_command(CMD_TEST, TEST_5M_PARAMS))
+        self._write_only(self._protocol.frame_test_5m())
 
     def start_test_until_low(self) -> None:
-        self._write_only(build_command(CMD_TEST_UNTIL_LOW))
+        self._write_only(self._protocol.frame_test_until_low())
 
     def stop_test(self) -> None:
-        self._write_only(build_command(CMD_STOP_TEST))
+        self._write_only(self._protocol.frame_stop_test())
 
     def close(self) -> None:
         if self._conn is not None and self._conn.is_open:
@@ -117,7 +109,13 @@ class SmsNobreakApi:
 class SmsNobreakCoordinator(DataUpdateCoordinator[UpsStatus]):
     """Polls the UPS on a timer and hands parsed status to entities."""
 
-    def __init__(self, hass: HomeAssistant, api: SmsNobreakApi, scan_interval: int) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        api: SmsNobreakApi,
+        scan_interval: int,
+        model: UpsModel,
+    ) -> None:
         super().__init__(
             hass,
             _LOGGER,
@@ -125,6 +123,7 @@ class SmsNobreakCoordinator(DataUpdateCoordinator[UpsStatus]):
             update_interval=timedelta(seconds=scan_interval),
         )
         self.api = api
+        self.model = model
 
     async def _async_update_data(self) -> UpsStatus:
         try:

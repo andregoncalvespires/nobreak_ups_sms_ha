@@ -1,15 +1,29 @@
-# Nobreak SMS (Serial UPS) — integração customizada para Home Assistant
+# Nobreak UPS (SMS, TS Shara e Megatec) — integração customizada para Home Assistant
 
 [![Validate HACS](https://github.com/andregoncalvespires/nobreak_ups_sms_ha/actions/workflows/validate.yml/badge.svg)](https://github.com/andregoncalvespires/nobreak_ups_sms_ha/actions/workflows/validate.yml)
 [![Hassfest](https://github.com/andregoncalvespires/nobreak_ups_sms_ha/actions/workflows/hassfest.yml/badge.svg)](https://github.com/andregoncalvespires/nobreak_ups_sms_ha/actions/workflows/hassfest.yml)
 
-Integração de monitoramento do nobreak SMS PRO (ligado
-via USB serial) por uma integração nativa do Home Assistant, com detecção
-automática das portas USB disponíveis na tela de configuração.
+Integração nativa do Home Assistant para monitorar e testar nobreaks ligados
+por USB/serial, com detecção automática das portas disponíveis. Na configuração
+você escolhe a **marca e o modelo** do seu nobreak e a integração aplica o
+protocolo e os valores padrão corretos.
+
+## Modelos suportados
+
+| Marca | Modelo | Protocolo | Situação |
+|---|---|---|---|
+| SMS | PRO 700VA | binário SMS | testado |
+| TS Shara | XPro Senoidal 1800VA | Megatec Q1 (texto) | em validação no equipamento |
+| Outro | Genérico (protocolo Megatec Q1) | Megatec Q1 (texto) | não testado: serve de ponto de partida para outros nobreaks com conexão USB/serial |
+
+Para outro modelo, comece pelo "Genérico (protocolo Megatec Q1)": confira
+capacidade (VA), fator de potência e a tensão da bateria na etiqueta. Se o seu
+nobreak funcionar, abra uma issue informando marca e modelo para ele entrar na
+lista.
 
 ## Por que isso existe
 
-Esse modelo de nobreak não fala o protocolo padrão de UPS Tools do HA — ele
+O nobreak SMS PRO não fala o protocolo padrão de UPS Tools do HA — ele
 usa uma variante binária do protocolo Megatec/Voltronic. O fluxo Node-RED
 original enviava comandos hexadecimais fixos (`51 ff ff ff ff b3 0d` etc.) e
 fazia o parse manual da resposta por posição de byte. Esta integração faz o
@@ -41,26 +55,36 @@ Ou use o link direto (My Home Assistant):
 
 ## Configuração
 
-1. Ajustes → Dispositivos e serviços → Adicionar integração → "Nobreak SMS".
-2. A tela lista as portas seriais detectadas no momento (preferindo o
-   caminho estável em `/dev/serial/by-id/...`, igual ao fluxo original, para
-   sobreviver a reboots/trocas de porta USB). Se o nobreak não aparecer na
-   lista, escolha "Digitar caminho manualmente…".
-3. Informe também baud rate, capacidade nominal (VA) e fator de potência —
-   o padrão (2400 bauds, 700 VA, 0.7) reflete os valores do flow original.
-4. A integração abre a porta e confere se uma resposta de status válida
+1. Ajustes → Dispositivos e serviços → Adicionar integração → "Nobreak UPS".
+2. Escolha a marca e o modelo do seu nobreak.
+3. A tela seguinte lista as portas seriais detectadas no momento (preferindo o
+   caminho estável em `/dev/serial/by-id/...`, para sobreviver a
+   reboots/trocas de porta USB). Se o nobreak não aparecer na lista, escolha
+   "Digitar caminho manualmente…".
+4. Baud rate, capacidade nominal (VA) e fator de potência já vêm preenchidos
+   para o modelo escolhido e podem ser ajustados. Nos modelos que não informam
+   a carga da bateria em %, ela é estimada pela tensão da bateria; os valores
+   padrão são para banco de 24 V. Se o seu banco tiver outra tensão, ajuste a
+   tensão com a bateria vazia e cheia (o sensor "Tensão da bateria" ajuda a
+   conferir).
+5. A integração abre a porta e confere se uma resposta de status válida
    volta antes de criar a entrada; se não vier nada compatível, ela avisa em
    vez de criar entidades quebradas.
-5. Capacidade, fator de potência e intervalo de leitura podem ser
-   reajustados depois em "Configurar" na própria integração (options flow).
+6. Capacidade, fator de potência, intervalo de leitura e a tensão da bateria
+   podem ser reajustados depois em "Configurar" na própria integração.
+
+Instalações feitas antes da escolha de modelo continuam funcionando como
+SMS PRO 700VA, sem precisar reconfigurar.
 
 ## Entidades criadas
 
 **Sensores:** última tensão de entrada, tensão de entrada, tensão de saída,
 potência de saída (%), potência de saída (W, calculada), frequência de
-saída, nível de bateria, temperatura.
+saída, nível de bateria, temperatura e, nos modelos que informam, tensão da
+bateria.
 
-**Binários:** operando na bateria, bateria fraca, bypass, boost, problema no
+**Binários:** operando na bateria, bateria fraca, bypass, boost (ou "bypass/boost
+ativo", nos modelos que reportam um único indicador), problema no
 nobreak (inverso do flag "UPS OK"), teste em andamento, desligamento
 agendado, alarme sonoro ativo.
 

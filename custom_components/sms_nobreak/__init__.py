@@ -1,20 +1,39 @@
-"""The SMS Nobreak (serial UPS) integration."""
+"""The Nobreak (serial UPS) integration."""
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
 from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
 
-from .const import CONF_BAUDRATE, CONF_SCAN_INTERVAL, CONF_SERIAL_PORT, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import (
+    CONF_BATTERY_HIGH,
+    CONF_BATTERY_LOW,
+    CONF_BAUDRATE,
+    CONF_MODEL,
+    CONF_SCAN_INTERVAL,
+    CONF_SERIAL_PORT,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+)
 from .coordinator import SmsNobreakApi, SmsNobreakCoordinator
+from .models import get_model
+from .protocols import create_protocol
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    api = SmsNobreakApi(entry.data[CONF_SERIAL_PORT], entry.data[CONF_BAUDRATE])
+    # Entries created before the model selection existed have no stored model
+    # and are SMS PRO 700VA units (get_model handles that default).
+    model = get_model(entry.data.get(CONF_MODEL))
+    protocol = create_protocol(
+        model.protocol,
+        battery_low=entry.options.get(CONF_BATTERY_LOW, model.battery_voltage_low),
+        battery_high=entry.options.get(CONF_BATTERY_HIGH, model.battery_voltage_high),
+    )
+    api = SmsNobreakApi(entry.data[CONF_SERIAL_PORT], entry.data[CONF_BAUDRATE], protocol)
     scan_interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-    coordinator = SmsNobreakCoordinator(hass, api, scan_interval)
+    coordinator = SmsNobreakCoordinator(hass, api, scan_interval, model)
 
     await coordinator.async_config_entry_first_refresh()
 
@@ -26,7 +45,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload the entry when options (capacity/power factor/poll interval) change."""
+    """Reload the entry when options (capacity, power factor, poll interval,
+    battery voltage window) change."""
     await hass.config_entries.async_reload(entry.entry_id)
 
 

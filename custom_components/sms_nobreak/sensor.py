@@ -13,19 +13,20 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
     UnitOfElectricPotential,
     UnitOfFrequency,
     UnitOfPower,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_CAPACITY_VA, CONF_POWER_FACTOR, DEFAULT_CAPACITY_VA, DEFAULT_POWER_FACTOR, DOMAIN
+from .const import CONF_CAPACITY_VA, CONF_POWER_FACTOR, DOMAIN
+from .entity import build_device_info
 from .coordinator import SmsNobreakCoordinator
-from .protocol import UpsStatus
+from .protocols import UpsStatus
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -82,6 +83,15 @@ SENSOR_TYPES: tuple[SmsSensorDescription, ...] = (
         value_fn=lambda s: s.battery_level,
     ),
     SmsSensorDescription(
+        key="battery_voltage",
+        translation_key="battery_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda s: s.battery_voltage,
+    ),
+    SmsSensorDescription(
         key="temperature_c",
         translation_key="temperature_c",
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -96,10 +106,16 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator: SmsNobreakCoordinator = hass.data[DOMAIN][entry.entry_id]
+    status = coordinator.data
+    # Only create entities for values this model's protocol actually reports
+    # (e.g. battery voltage exists on Megatec Q1 but not on the SMS protocol).
     entities: list[SensorEntity] = [
-        SmsSensor(coordinator, entry, description) for description in SENSOR_TYPES
+        SmsSensor(coordinator, entry, description)
+        for description in SENSOR_TYPES
+        if description.value_fn(status) is not None
     ]
-    entities.append(SmsOutputPowerWattsSensor(coordinator, entry))
+    if status.output_power_percent is not None:
+        entities.append(SmsOutputPowerWattsSensor(coordinator, entry))
     async_add_entities(entities)
 
 
@@ -116,11 +132,7 @@ class SmsSensor(CoordinatorEntity[SmsNobreakCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            manufacturer="SMS",
-        )
+        self._attr_device_info = build_device_info(entry, coordinator)
 
     @property
     def native_value(self) -> float | None:
@@ -134,7 +146,7 @@ class SmsOutputPowerWattsSensor(CoordinatorEntity[SmsNobreakCoordinator], Sensor
 
     Mirrors the original flow's `(load% / 100) * capacity_va * power_factor`
     calculation, with capacity_va and power_factor configurable per-device
-    via the options flow instead of a hardcoded flow variable.
+    via the options flow (defaults come from the selected UPS model).
     """
 
     _attr_has_entity_name = True
@@ -147,17 +159,16 @@ class SmsOutputPowerWattsSensor(CoordinatorEntity[SmsNobreakCoordinator], Sensor
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_output_power_watts"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            manufacturer="SMS",
-        )
+        self._attr_device_info = build_device_info(entry, coordinator)
 
     @property
     def native_value(self) -> float | None:
         status = self.coordinator.data
         if status is None:
             return None
-        capacity_va = self._entry.options.get(CONF_CAPACITY_VA, DEFAULT_CAPACITY_VA)
-        power_factor = self._entry.options.get(CONF_POWER_FACTOR, DEFAULT_POWER_FACTOR)
+        if status.output_power_percent is None:
+            return None
+        model = self.coordinator.model
+        capacity_va = self._entry.options.get(CONF_CAPACITY_VA, model.capacity_va)
+        power_factor = self._entry.options.get(CONF_POWER_FACTOR, model.power_factor)
         return round((status.output_power_percent / 100) * capacity_va * power_factor, 2)

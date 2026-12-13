@@ -2,30 +2,57 @@
   "config": {
     "step": {
       "user": {
+        "title": "Which UPS do you have?",
+        "description": "Pick the brand and model. If yours is not listed, choose \"Outro · Genérico (protocolo Megatec Q1)\", which covers most UPSes with a USB or serial connection.",
+        "data": {
+          "model": "Brand and model"
+        }
+      },
+      "port": {
         "title": "Connect to the UPS",
-        "description": "{count} serial port(s) detected. Pick the UPS USB port below, or choose \"Enter path manually\" if it is not listed.",
+        "description": "Model: {model}. {count} serial port(s) detected. Pick the UPS USB port below, or choose \"Enter path manually\" if it is not listed. The values below are pre-filled for this model.",
         "data": {
           "serial_port": "Serial port",
           "baudrate": "Baud rate",
           "capacity_va": "Rated capacity (VA)",
           "power_factor": "Power factor",
-          "scan_interval": "Poll interval (seconds)"
+          "scan_interval": "Poll interval (seconds)",
+          "battery_voltage_low": "Empty battery voltage (V)",
+          "battery_voltage_high": "Full battery voltage (V)"
+        },
+        "data_description": {
+          "capacity_va": "Rated apparent power in VA, printed on the UPS label.",
+          "power_factor": "Real power (W) divided by apparent power (VA), from the label. Only used to estimate the output power in watts.",
+          "scan_interval": "How often the UPS is polled, in seconds.",
+          "battery_voltage_low": "This model does not report charge in %, so it is estimated from the battery voltage. Default is for a 24 V bank.",
+          "battery_voltage_high": "Voltage with the battery fully charged. Default is for a 24 V bank; if yours is a different voltage, adjust both values (the 'Battery voltage' sensor helps to check)."
         }
       },
       "manual_port": {
         "title": "Enter port manually",
+        "description": "Model: {model}.",
         "data": {
-          "serial_port": "Device path (e.g. /dev/ttyUSB0)",
+          "serial_port": "Device path (e.g. /dev/ttyUSB0 or /dev/ttyACM0)",
           "baudrate": "Baud rate",
           "capacity_va": "Rated capacity (VA)",
           "power_factor": "Power factor",
-          "scan_interval": "Poll interval (seconds)"
+          "scan_interval": "Poll interval (seconds)",
+          "battery_voltage_low": "Empty battery voltage (V)",
+          "battery_voltage_high": "Full battery voltage (V)"
+        },
+        "data_description": {
+          "capacity_va": "Rated apparent power in VA, printed on the UPS label.",
+          "power_factor": "Real power (W) divided by apparent power (VA), from the label. Only used to estimate the output power in watts.",
+          "scan_interval": "How often the UPS is polled, in seconds.",
+          "battery_voltage_low": "This model does not report charge in %, so it is estimated from the battery voltage. Default is for a 24 V bank.",
+          "battery_voltage_high": "Voltage with the battery fully charged. Default is for a 24 V bank; if yours is a different voltage, adjust both values (the 'Battery voltage' sensor helps to check)."
         }
       }
     },
     "error": {
       "cannot_connect": "Could not open the given serial port.",
-      "invalid_response": "The port opened, but the device did not respond like a compatible UPS."
+      "invalid_response": "The port opened, but the device did not answer like the selected model. Check the model, the port and the baud rate.",
+      "invalid_battery_window": "The empty battery voltage must be lower than the full battery voltage."
     },
     "abort": {
       "already_configured": "This device is already configured."
@@ -35,12 +62,25 @@
     "step": {
       "init": {
         "title": "Adjust UPS parameters",
+        "description": "Model: {model}.",
         "data": {
           "capacity_va": "Rated capacity (VA)",
           "power_factor": "Power factor",
-          "scan_interval": "Poll interval (seconds)"
+          "scan_interval": "Poll interval (seconds)",
+          "battery_voltage_low": "Empty battery voltage (V)",
+          "battery_voltage_high": "Full battery voltage (V)"
+        },
+        "data_description": {
+          "capacity_va": "Rated apparent power in VA, printed on the UPS label.",
+          "power_factor": "Real power (W) divided by apparent power (VA), from the label. Only used to estimate the output power in watts.",
+          "scan_interval": "How often the UPS is polled, in seconds.",
+          "battery_voltage_low": "This model does not report charge in %, so it is estimated from the battery voltage. Default is for a 24 V bank.",
+          "battery_voltage_high": "Voltage with the battery fully charged. Default is for a 24 V bank; if yours is a different voltage, adjust both values (the 'Battery voltage' sensor helps to check)."
         }
       }
+    },
+    "error": {
+      "invalid_battery_window": "The empty battery voltage must be lower than the full battery voltage."
     }
   },
   "entity": {
@@ -68,6 +108,9 @@
       },
       "temperature_c": {
         "name": "Temperature"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
       }
     },
     "binary_sensor": {
@@ -94,6 +137,9 @@
       },
       "beep_on": {
         "name": "Alarm sounding"
+      },
+      "bypass_or_boost": {
+        "name": "Bypass/Boost active"
       }
     },
     "button": {
