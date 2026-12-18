@@ -44,6 +44,7 @@ class SmsNobreakApi:
 
     def _ensure_open(self) -> serial.Serial:
         if self._conn is None or not self._conn.is_open:
+            _LOGGER.debug("Abrindo %s a %s baud", self._port, self._baudrate)
             self._conn = serial.Serial(
                 self._port,
                 self._baudrate,
@@ -66,6 +67,7 @@ class SmsNobreakApi:
         with self._lock:
             try:
                 conn = self._ensure_open()
+                _LOGGER.debug("TX (comando) %r", frame)
                 conn.write(frame)
             except serial.SerialException:
                 self.close()
@@ -76,8 +78,12 @@ class SmsNobreakApi:
             try:
                 conn = self._ensure_open()
                 conn.reset_input_buffer()
-                conn.write(self._protocol.frame_status())
-                return self._protocol.read_response(conn)
+                frame = self._protocol.frame_status()
+                _LOGGER.debug("TX (status) %r", frame)
+                conn.write(frame)
+                raw = self._protocol.read_response(conn)
+                _LOGGER.debug("RX (status) %r", raw)
+                return raw
             except serial.SerialException:
                 self.close()
                 raise
@@ -85,8 +91,11 @@ class SmsNobreakApi:
     def query_status(self) -> UpsStatus:
         raw = self._request_status()
         try:
-            return self._protocol.parse_status(raw)
+            status = self._protocol.parse_status(raw)
+            _LOGGER.debug("Status interpretado: %s", status)
+            return status
         except ProtocolError as err:
+            _LOGGER.debug("Resposta rejeitada (%r): %s", raw, err)
             raise UpdateFailed(f"Resposta inválida ou vazia do nobreak: {err}") from err
 
     def start_test_10s(self) -> None:
