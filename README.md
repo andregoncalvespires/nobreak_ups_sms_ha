@@ -106,6 +106,11 @@ Para publicar uma nova versão:
    tag e a release apontando para esse commit, com notas geradas a partir dos
    commits e PRs desde a release anterior.
 
+Versões com sufixo, como `0.2.0-dev` ou `0.2.0-rc1`, são publicadas como
+**pre-release**. O HACS só as oferece a quem ativar "Mostrar versões beta" nas
+opções do repositório; as demais pessoas continuam recebendo apenas a última
+versão estável.
+
 O workflow só roda quando o `manifest.json` muda na `main`, e é idempotente: se a
 release já existir, nada é feito. Também pode ser executado manualmente em
 Actions → Release → "Run workflow". O HACS usa a tag da release mais recente
