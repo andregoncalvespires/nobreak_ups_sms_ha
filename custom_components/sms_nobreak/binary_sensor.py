@@ -11,13 +11,13 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .entity import build_device_info
 from .coordinator import SmsNobreakCoordinator
-from .protocol import UpsStatus
+from .protocols import UpsStatus
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -49,6 +49,11 @@ BINARY_SENSOR_TYPES: tuple[SmsBinarySensorDescription, ...] = (
         value_fn=lambda s: s.boost,
     ),
     SmsBinarySensorDescription(
+        key="bypass_or_boost",
+        translation_key="bypass_or_boost",
+        value_fn=lambda s: s.bypass_or_boost,
+    ),
+    SmsBinarySensorDescription(
         key="ups_ok",
         translation_key="ups_ok",
         device_class=BinarySensorDeviceClass.PROBLEM,
@@ -76,8 +81,13 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator: SmsNobreakCoordinator = hass.data[DOMAIN][entry.entry_id]
+    status = coordinator.data
+    # Only create entities for flags this model's protocol actually reports
+    # (e.g. bypass and boost are separate on SMS, a single flag on Megatec Q1).
     async_add_entities(
-        SmsBinarySensor(coordinator, entry, description) for description in BINARY_SENSOR_TYPES
+        SmsBinarySensor(coordinator, entry, description)
+        for description in BINARY_SENSOR_TYPES
+        if description.value_fn(status) is not None
     )
 
 
@@ -94,11 +104,7 @@ class SmsBinarySensor(CoordinatorEntity[SmsNobreakCoordinator], BinarySensorEnti
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            manufacturer="SMS",
-        )
+        self._attr_device_info = build_device_info(entry, coordinator)
 
     @property
     def is_on(self) -> bool | None:

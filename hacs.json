@@ -1,5 +1,5 @@
 {
-  "name": "Nobreak SMS (Serial UPS)",
+  "name": "Nobreak UPS (SMS, TS Shara e Megatec)",
   "render_readme": true,
   "homeassistant": "2026.3.0"
 }

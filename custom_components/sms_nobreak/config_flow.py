@@ -1,9 +1,10 @@
-"""Config flow for the SMS Nobreak (serial UPS) integration.
+"""Config flow for the Nobreak (serial UPS) integration.
 
-Discovers available serial/USB devices so the user can pick one from a
-dropdown instead of typing a device path, with a manual-entry fallback
-for setups where the port isn't detected (e.g. a device added after
-Home Assistant started, or a non-USB serial port).
+Step 1 asks which brand/model of UPS the user has (the model decides the
+protocol and the default parameters, so nobody has to know what "Megatec"
+means). Step 2 lists the serial/USB devices detected on the host, with a
+manual-entry fallback, and shows every parameter pre-filled from the model
+so it can still be adjusted.
 """
 from __future__ import annotations
 
@@ -26,21 +27,20 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
-    CMD_STATUS,
+    CONF_BATTERY_HIGH,
+    CONF_BATTERY_LOW,
     CONF_BAUDRATE,
     CONF_CAPACITY_VA,
+    CONF_MODEL,
     CONF_POWER_FACTOR,
     CONF_SCAN_INTERVAL,
     CONF_SERIAL_PORT,
-    DEFAULT_BAUDRATE,
-    DEFAULT_CAPACITY_VA,
-    DEFAULT_POWER_FACTOR,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MANUAL_ENTRY_VALUE,
-    STATUS_FRAME_LENGTH,
 )
-from .protocol import build_command, parse_status
+from .models import MODELS, UpsModel, get_model
+from .protocols import ProtocolError, UpsProtocol, create_protocol
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,9 +48,9 @@ _LOGGER = logging.getLogger(__name__)
 def _by_id_for(device_path: str) -> str | None:
     """Return the stable /dev/serial/by-id/... path for a device, if one exists.
 
-    Using the by-id symlink (like the original flow did) means the
-    configured port keeps working even if the USB device enumerates as
-    a different /dev/ttyUSBx after a reboot or a hub replug.
+    Using the by-id symlink means the configured port keeps working even if
+    the USB device enumerates as a different /dev/ttyUSBx or /dev/ttyACMx
+    after a reboot or a hub replug.
     """
     for link in glob.glob("/dev/serial/by-id/*"):
         try:
@@ -76,19 +76,75 @@ def _discover_ports() -> dict[str, str]:
     return ports
 
 
-def _test_connection(port: str, baudrate: int) -> bool:
-    """Open the port and confirm a valid status frame comes back."""
+def _protocol_for(model: UpsModel, user_input: dict[str, Any]) -> UpsProtocol:
+    return create_protocol(
+        model.protocol,
+        battery_low=user_input.get(CONF_BATTERY_LOW, model.battery_voltage_low),
+        battery_high=user_input.get(CONF_BATTERY_HIGH, model.battery_voltage_high),
+    )
+
+
+def _test_connection(port: str, baudrate: int, protocol: UpsProtocol) -> bool:
+    """Open the port and confirm a valid status reply comes back."""
     with serial.Serial(port, baudrate, timeout=3) as conn:
         conn.reset_input_buffer()
-        conn.write(build_command(CMD_STATUS))
-        raw = conn.read(STATUS_FRAME_LENGTH)
-    return parse_status(raw) is not None
+        conn.write(protocol.frame_status())
+        raw = protocol.read_response(conn)
+    try:
+        protocol.parse_status(raw)
+    except ProtocolError:
+        return False
+    return True
 
 
-def _connection_schema(discovered: dict[str, str] | None = None) -> vol.Schema:
+def _model_schema() -> vol.Schema:
+    options = [
+        SelectOptionDict(value=model.key, label=f"{model.brand} · {model.name}")
+        for model in MODELS.values()
+    ]
+    return vol.Schema(
+        {
+            vol.Required(CONF_MODEL): SelectSelector(
+                SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN)
+            )
+        }
+    )
+
+
+def _tuning_fields(model: UpsModel, current: dict[str, Any] | None = None) -> dict[Any, Any]:
+    """Parameters shared by the setup form and the options form."""
+    current = current or {}
+    fields: dict[Any, Any] = {
+        vol.Required(
+            CONF_CAPACITY_VA, default=current.get(CONF_CAPACITY_VA, model.capacity_va)
+        ): int,
+        vol.Required(
+            CONF_POWER_FACTOR, default=current.get(CONF_POWER_FACTOR, model.power_factor)
+        ): vol.Coerce(float),
+        vol.Required(
+            CONF_SCAN_INTERVAL, default=current.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        ): int,
+    }
+    if model.uses_battery_voltage_window:
+        fields[
+            vol.Required(
+                CONF_BATTERY_LOW,
+                default=current.get(CONF_BATTERY_LOW, model.battery_voltage_low),
+            )
+        ] = vol.Coerce(float)
+        fields[
+            vol.Required(
+                CONF_BATTERY_HIGH,
+                default=current.get(CONF_BATTERY_HIGH, model.battery_voltage_high),
+            )
+        ] = vol.Coerce(float)
+    return fields
+
+
+def _port_schema(model: UpsModel, discovered: dict[str, str] | None = None) -> vol.Schema:
     fields: dict[Any, Any] = {}
     if discovered is not None:
-        options = [SelectOptionDict(value=v, label=l) for v, l in discovered.items()]
+        options = [SelectOptionDict(value=v, label=label) for v, label in discovered.items()]
         options.append(
             SelectOptionDict(value=MANUAL_ENTRY_VALUE, label="Digitar caminho manualmente…")
         )
@@ -97,54 +153,89 @@ def _connection_schema(discovered: dict[str, str] | None = None) -> vol.Schema:
         )
     else:
         fields[vol.Required(CONF_SERIAL_PORT)] = str
-
-    fields.update(
-        {
-            vol.Required(CONF_BAUDRATE, default=DEFAULT_BAUDRATE): int,
-            vol.Required(CONF_CAPACITY_VA, default=DEFAULT_CAPACITY_VA): int,
-            vol.Required(CONF_POWER_FACTOR, default=DEFAULT_POWER_FACTOR): vol.Coerce(float),
-            vol.Required(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): int,
-        }
-    )
+    fields[vol.Required(CONF_BAUDRATE, default=model.baudrate)] = int
+    fields.update(_tuning_fields(model))
     return vol.Schema(fields)
 
 
+def _battery_window_valid(model: UpsModel, values: dict[str, Any]) -> bool:
+    if not model.uses_battery_voltage_window:
+        return True
+    return values[CONF_BATTERY_LOW] < values[CONF_BATTERY_HIGH]
+
+
 class SmsNobreakConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for the SMS Nobreak integration."""
+    """Handle a config flow for the Nobreak integration."""
 
     VERSION = 1
 
     def __init__(self) -> None:
+        self._model: UpsModel | None = None
         self._discovered_ports: dict[str, str] = {}
-        self._last_error: str | None = None
 
-    async def _try_create_entry(self, user_input: dict[str, Any]) -> FlowResult | None:
-        """Validate the connection and create the entry. Returns None on error
-        (caller re-shows the form) with self._last_error set."""
+    async def _validate_and_create(
+        self, user_input: dict[str, Any]
+    ) -> tuple[FlowResult | None, str | None]:
+        """Validate the connection and create the entry.
+
+        Returns ``(result, None)`` on success or ``(None, error_key)`` so the
+        caller can show the form again with the error.
+        """
+        model = self._model
+        assert model is not None
         port = user_input[CONF_SERIAL_PORT]
         baudrate = user_input[CONF_BAUDRATE]
+
+        if not _battery_window_valid(model, user_input):
+            return None, "invalid_battery_window"
+
+        protocol = _protocol_for(model, user_input)
         try:
-            ok = await self.hass.async_add_executor_job(_test_connection, port, baudrate)
+            ok = await self.hass.async_add_executor_job(
+                _test_connection, port, baudrate, protocol
+            )
         except serial.SerialException:
-            self._last_error = "cannot_connect"
-            return None
+            return None, "cannot_connect"
         if not ok:
-            self._last_error = "invalid_response"
-            return None
+            return None, "invalid_response"
 
         await self.async_set_unique_id(port)
         self._abort_if_unique_id_configured()
-        return self.async_create_entry(
-            title=f"Nobreak ({port})",
-            data={CONF_SERIAL_PORT: port, CONF_BAUDRATE: baudrate},
-            options={
-                CONF_CAPACITY_VA: user_input[CONF_CAPACITY_VA],
-                CONF_POWER_FACTOR: user_input[CONF_POWER_FACTOR],
-                CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL],
-            },
+
+        options = {
+            key: user_input[key]
+            for key in (
+                CONF_CAPACITY_VA,
+                CONF_POWER_FACTOR,
+                CONF_SCAN_INTERVAL,
+                CONF_BATTERY_LOW,
+                CONF_BATTERY_HIGH,
+            )
+            if key in user_input
+        }
+        return (
+            self.async_create_entry(
+                title=model.title,
+                data={
+                    CONF_SERIAL_PORT: port,
+                    CONF_BAUDRATE: baudrate,
+                    CONF_MODEL: model.key,
+                },
+                options=options,
+            ),
+            None,
         )
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Step 1: which UPS is it?"""
+        if user_input is not None:
+            self._model = get_model(user_input[CONF_MODEL])
+            return await self.async_step_port()
+        return self.async_show_form(step_id="user", data_schema=_model_schema())
+
+    async def async_step_port(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Step 2: pick the detected serial device and review the parameters."""
+        assert self._model is not None
         errors: dict[str, str] = {}
 
         if not self._discovered_ports:
@@ -153,64 +244,67 @@ class SmsNobreakConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if user_input[CONF_SERIAL_PORT] == MANUAL_ENTRY_VALUE:
                 return await self.async_step_manual_port()
-
-            self._last_error = None
-            result = await self._try_create_entry(user_input)
+            result, error = await self._validate_and_create(user_input)
             if result is not None:
                 return result
-            errors["base"] = self._last_error
+            errors["base"] = error  # type: ignore[assignment]
 
         return self.async_show_form(
-            step_id="user",
-            data_schema=_connection_schema(self._discovered_ports),
+            step_id="port",
+            data_schema=_port_schema(self._model, self._discovered_ports),
             errors=errors,
-            description_placeholders={"count": str(len(self._discovered_ports))},
+            description_placeholders={
+                "model": self._model.title,
+                "count": str(len(self._discovered_ports)),
+            },
         )
 
-    async def async_step_manual_port(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_manual_port(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        assert self._model is not None
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._last_error = None
-            result = await self._try_create_entry(user_input)
+            result, error = await self._validate_and_create(user_input)
             if result is not None:
                 return result
-            errors["base"] = self._last_error
+            errors["base"] = error  # type: ignore[assignment]
 
         return self.async_show_form(
-            step_id="manual_port", data_schema=_connection_schema(None), errors=errors
+            step_id="manual_port",
+            data_schema=_port_schema(self._model, None),
+            errors=errors,
+            description_placeholders={"model": self._model.title},
         )
 
     @staticmethod
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
     ) -> "SmsNobreakOptionsFlow":
-        return SmsNobreakOptionsFlow(config_entry)
+        return SmsNobreakOptionsFlow()
 
 
 class SmsNobreakOptionsFlow(config_entries.OptionsFlow):
-    """Lets the user tweak capacity/power factor/poll interval after setup."""
+    """Lets the user tweak capacity, power factor, poll interval and the
+    battery voltage window after setup.
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
+    ``self.config_entry`` is provided by the base class; assigning it
+    manually is no longer supported by current Home Assistant releases.
+    """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+        model = get_model(self.config_entry.data.get(CONF_MODEL))
+        errors: dict[str, str] = {}
 
-        opts = self.config_entry.options
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_CAPACITY_VA, default=opts.get(CONF_CAPACITY_VA, DEFAULT_CAPACITY_VA)
-                ): int,
-                vol.Required(
-                    CONF_POWER_FACTOR,
-                    default=opts.get(CONF_POWER_FACTOR, DEFAULT_POWER_FACTOR),
-                ): vol.Coerce(float),
-                vol.Required(
-                    CONF_SCAN_INTERVAL,
-                    default=opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-                ): int,
-            }
+        if user_input is not None:
+            if _battery_window_valid(model, user_input):
+                return self.async_create_entry(title="", data=user_input)
+            errors["base"] = "invalid_battery_window"
+
+        schema = vol.Schema(_tuning_fields(model, dict(self.config_entry.options)))
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"model": model.title},
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
