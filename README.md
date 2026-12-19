@@ -13,7 +13,7 @@ protocolo e os valores padrão corretos.
 | Marca | Modelo | Protocolo | Situação |
 |---|---|---|---|
 | SMS | PRO 700VA | binário SMS | testado |
-| TS Shara | XPro Senoidal 1800VA | Megatec Q1 (texto) | em validação no equipamento |
+| TS Shara | XPro Senoidal 1800VA | Megatec Q1 (texto) | testado |
 | Outro | Genérico (protocolo Megatec Q1) | Megatec Q1 (texto) | não testado: serve de ponto de partida para outros nobreaks com conexão USB/serial |
 
 Para outro modelo, comece pelo "Genérico (protocolo Megatec Q1)": confira
