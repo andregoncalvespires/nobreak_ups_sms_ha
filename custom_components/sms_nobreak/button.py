@@ -12,9 +12,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from homeassistant.helpers.event import async_call_later
+
 from .const import DOMAIN
 from .entity import build_device_info
 from .coordinator import SmsNobreakApi, SmsNobreakCoordinator
+
+
+# Segundos de espera antes de reler o status depois de um comando. O TS Shara não
+# responde ao Q1 logo após receber T/T05/CT (o log mostrou resposta vazia e 3 s de
+# timeout todas as vezes), o que derrubava as entidades por um ciclo.
+POST_COMMAND_REFRESH_DELAY = 4
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -79,4 +87,8 @@ class SmsButton(ButtonEntity):
             raise HomeAssistantError(
                 f"Falha ao enviar o comando para o nobreak (porta serial): {err}"
             ) from err
-        await self._coordinator.async_request_refresh()
+
+        async def _refresh(_now) -> None:
+            await self._coordinator.async_request_refresh()
+
+        async_call_later(self.hass, POST_COMMAND_REFRESH_DELAY, _refresh)
