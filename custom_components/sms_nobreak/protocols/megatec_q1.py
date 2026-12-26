@@ -94,6 +94,11 @@ class MegatecQ1Protocol(UpsProtocol):
             beep_on=bits[7],  # b0: beeper on
         )
 
+    def diagnostic_queries(self) -> list[tuple[str, bytes]]:
+        # F: rated voltage, current, battery voltage and frequency.
+        # I: manufacturer, model and firmware version.
+        return [("F", b"F\r"), ("I", b"I\r")]
+
     def frame_test_10s(self) -> bytes:
         return b"T\r"
 

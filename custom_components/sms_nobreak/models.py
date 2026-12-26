@@ -27,6 +27,9 @@ class UpsModel:
     # Only used by protocols that estimate the battery level from voltage.
     battery_voltage_low: float | None = None
     battery_voltage_high: float | None = None
+    # Some UPSes send a constant placeholder (25.0) in the temperature field.
+    # For those, the temperature sensor is not created.
+    reports_temperature: bool = True
 
     @property
     def title(self) -> str:
@@ -60,6 +63,8 @@ MODELS: dict[str, UpsModel] = {
             capacity_va=1800,
             # Confirme na etiqueta do nobreak (potência em W / VA).
             power_factor=0.7,
+            # O log de debug mostrou 25.0 fixo, em repouso e em teste.
+            reports_temperature=False,
             **_BANK_24V,
         ),
         UpsModel(

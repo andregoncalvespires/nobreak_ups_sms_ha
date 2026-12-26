@@ -41,6 +41,7 @@ class SmsNobreakApi:
         self._protocol = protocol
         self._conn: serial.Serial | None = None
         self._lock = threading.Lock()
+        self.last_raw: bytes | None = None
 
     def _ensure_open(self) -> serial.Serial:
         if self._conn is None or not self._conn.is_open:
@@ -83,10 +84,33 @@ class SmsNobreakApi:
                 conn.write(frame)
                 raw = self._protocol.read_response(conn)
                 _LOGGER.debug("RX (status) %r", raw)
+                self.last_raw = raw
                 return raw
             except serial.SerialException:
                 self.close()
                 raise
+
+    def probe(self) -> dict[str, bytes]:
+        """Send the protocol's read-only identification queries (F, I on Megatec).
+
+        Returns the raw replies by query name; empty for protocols without
+        any. Never raises for a silent device: a missing reply is ``b''``.
+        """
+        results: dict[str, bytes] = {}
+        for name, frame in self._protocol.diagnostic_queries():
+            with self._lock:
+                try:
+                    conn = self._ensure_open()
+                    conn.reset_input_buffer()
+                    _LOGGER.debug("TX (diagnóstico %s) %r", name, frame)
+                    conn.write(frame)
+                    reply = conn.read_until(b"\r", 64)
+                except serial.SerialException:
+                    self.close()
+                    raise
+            _LOGGER.debug("RX (diagnóstico %s) %r", name, reply)
+            results[name] = reply
+        return results
 
     def query_status(self) -> UpsStatus:
         raw = self._request_status()
@@ -136,6 +160,9 @@ class SmsNobreakCoordinator(DataUpdateCoordinator[UpsStatus]):
 
     async def _async_update_data(self) -> UpsStatus:
         try:
-            return await self.hass.async_add_executor_job(self.api.query_status)
+            status = await self.hass.async_add_executor_job(self.api.query_status)
         except serial.SerialException as err:
             raise UpdateFailed(f"Erro de comunicação serial com o nobreak: {err}") from err
+        if not self.model.reports_temperature:
+            status.temperature_c = None
+        return status

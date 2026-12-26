@@ -92,6 +92,25 @@ agendado, alarme sonoro ativo.
 parar teste.
 
 
+## Diagnóstico
+
+- **Baixar diagnósticos:** em Configurações → Dispositivos e serviços → esta
+  integração → ⋮ → "Baixar diagnósticos". O arquivo traz o modelo, a
+  configuração, a última resposta crua do nobreak e, nos nobreaks Megatec, as
+  respostas aos comandos `F` (valores nominais) e `I` (fabricante, modelo e
+  firmware). Anexe-o ao reportar um problema.
+- **Log de debug:** para ver cada byte enviado e recebido, adicione ao
+  `configuration.yaml` e reinicie o Home Assistant:
+
+  ```yaml
+  logger:
+    logs:
+      custom_components.sms_nobreak: debug
+  ```
+
+- **Temperatura:** alguns nobreaks (como o TS Shara XPro) enviam sempre `25.0`
+  no campo de temperatura. Para eles o sensor de temperatura não é criado.
+
 ## Versões
 
 As tags e releases do GitHub são criadas automaticamente pelo workflow

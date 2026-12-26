@@ -219,3 +219,15 @@ def test_entries_without_a_stored_model_are_sms_pro_700va():
     assert get_model(None).key == "sms_pro_700va"
     assert get_model("chave_desconhecida").key == "sms_pro_700va"
     assert get_model("tsshara_xpro_1800va").brand == "TS Shara"
+
+
+def test_megatec_diagnostic_queries_are_f_and_i_and_sms_has_none():
+    q1 = create_protocol(PROTOCOL_MEGATEC_Q1, battery_low=20.8, battery_high=26.0)
+    assert q1.diagnostic_queries() == [("F", b"F\r"), ("I", b"I\r")]
+    assert create_protocol(PROTOCOL_SMS_BINARY, battery_low=None, battery_high=None).diagnostic_queries() == []
+
+
+def test_only_the_tsshara_model_hides_the_temperature():
+    assert MODELS["tsshara_xpro_1800va"].reports_temperature is False
+    assert MODELS["sms_pro_700va"].reports_temperature is True
+    assert MODELS["megatec_generic"].reports_temperature is True
