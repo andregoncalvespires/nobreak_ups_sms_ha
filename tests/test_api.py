@@ -68,3 +68,25 @@ def test_serial_error_closes_the_port_so_the_next_call_reopens_it():
         cls.conn.is_open = False  # what a real closed port reports
         api.start_test_10s()  # reopens instead of reusing the broken handle
         assert cls.call_count == 2
+
+
+def test_probe_sends_f_and_i_and_returns_the_raw_replies():
+    cls = make_serial(q1=b"#220.0 007 24.00 60.0\r")
+    with patch("serial.Serial", cls):
+        results = _api().probe()
+    assert set(results) == {"F", "I"}
+    assert results["F"] == b"#220.0 007 24.00 60.0\r"
+    sent = [c.args[0] for c in cls.conn.write.call_args_list]
+    assert sent == [b"F\r", b"I\r"]
+
+
+def test_silent_device_gives_empty_probe_replies_instead_of_raising():
+    with patch("serial.Serial", make_serial(q1=b"")):
+        assert _api().probe() == {"F": b"", "I": b""}
+
+
+def test_last_raw_keeps_the_latest_status_reply():
+    with patch("serial.Serial", make_serial(q1=Q1_REPLY)):
+        api = _api()
+        api.query_status()
+    assert api.last_raw == Q1_REPLY

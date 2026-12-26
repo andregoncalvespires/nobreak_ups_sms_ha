@@ -1,6 +1,10 @@
 """The Nobreak (serial UPS) integration."""
 from __future__ import annotations
 
+import logging
+
+import serial
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -19,6 +23,8 @@ from .coordinator import SmsNobreakApi, SmsNobreakCoordinator
 from .models import get_model
 from .protocols import create_protocol
 
+_LOGGER = logging.getLogger(__name__)
+
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 
 
@@ -36,6 +42,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = SmsNobreakCoordinator(hass, api, scan_interval, model)
 
     await coordinator.async_config_entry_first_refresh()
+
+    if _LOGGER.isEnabledFor(logging.DEBUG):
+        # Com o debug ligado, registra as respostas cruas de F e I uma vez.
+        try:
+            await hass.async_add_executor_job(api.probe)
+        except serial.SerialException as err:
+            _LOGGER.debug("Sonda de diagnóstico falhou: %s", err)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

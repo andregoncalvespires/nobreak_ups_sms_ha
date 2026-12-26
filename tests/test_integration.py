@@ -74,6 +74,8 @@ async def test_tsshara_flow_creates_entry_and_megatec_entities(hass, q1_serial):
     assert {"battery_voltage", "bypass_or_boost", "battery_level", "input_vac"} <= keys
     # ...but not the separate bypass/boost flags of the SMS protocol.
     assert not {"bypass", "boost"} & keys
+    # The TS Shara sends a constant 25.0, so no temperature sensor is created.
+    assert "temperature_c" not in keys
 
     device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
     assert (device.manufacturer, device.model) == ("TS Shara", "XPro Senoidal 1800VA")
@@ -217,3 +219,27 @@ async def test_options_flow_for_sms_has_no_battery_window(hass, sms_serial):
     await hass.async_block_till_done()
     flow = await hass.config_entries.options.async_init(result["result"].entry_id)
     assert "battery_voltage_low" not in {str(k) for k in flow["data_schema"].schema}
+
+
+async def test_sms_keeps_the_temperature_sensor(hass, sms_serial):
+    result = await _run_flow(hass, "sms_pro_700va", SMS_INPUT)
+    await hass.async_block_till_done()
+    assert "temperature_c" in _keys(hass, result["result"])
+
+
+async def test_diagnostics_report_includes_raw_status_and_identification(hass, q1_serial):
+    from custom_components.sms_nobreak.diagnostics import async_get_config_entry_diagnostics
+
+    result = await _run_flow(hass, "tsshara_xpro_1800va", TSSHARA_INPUT)
+    await hass.async_block_till_done()
+    q1_serial.conn.read_until.return_value = b"#220.0 007 24.00 60.0\r"
+
+    report = await async_get_config_entry_diagnostics(hass, result["result"])
+
+    assert report["model"]["key"] == "tsshara_xpro_1800va"
+    assert report["identification_replies"] == {
+        "F": repr(b"#220.0 007 24.00 60.0\r"),
+        "I": repr(b"#220.0 007 24.00 60.0\r"),
+    }
+    assert report["last_raw_status"] is not None
+    assert report["last_parsed_status"]["battery_voltage"] == 24.4

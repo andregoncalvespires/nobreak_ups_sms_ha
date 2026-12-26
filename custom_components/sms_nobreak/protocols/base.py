@@ -67,6 +67,14 @@ class UpsProtocol(ABC):
     def parse_status(self, raw: bytes) -> UpsStatus:
         """Parse a status reply; raise ``ProtocolError`` if it is invalid."""
 
+    def diagnostic_queries(self) -> list[tuple[str, bytes]]:
+        """Read-only identification queries as ``(name, frame)`` pairs.
+
+        Used only for diagnostics (debug log and the downloadable report);
+        protocols without such queries return an empty list.
+        """
+        return []
+
     @abstractmethod
     def frame_test_10s(self) -> bytes:
         """Frame that starts the short (~10 s) battery test."""
