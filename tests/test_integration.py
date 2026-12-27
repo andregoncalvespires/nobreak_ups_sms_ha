@@ -74,8 +74,8 @@ async def test_tsshara_flow_creates_entry_and_megatec_entities(hass, q1_serial):
     assert {"battery_voltage", "bypass_or_boost", "battery_level", "input_vac"} <= keys
     # ...but not the separate bypass/boost flags of the SMS protocol.
     assert not {"bypass", "boost"} & keys
-    # The TS Shara sends a constant 25.0, so no temperature sensor is created.
-    assert "temperature_c" not in keys
+    # The TS Shara temperature sensor is kept (the field is what NUT reads too).
+    assert "temperature_c" in keys
 
     device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
     assert (device.manufacturer, device.model) == ("TS Shara", "XPro Senoidal 1800VA")
