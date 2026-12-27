@@ -63,8 +63,9 @@ MODELS: dict[str, UpsModel] = {
             capacity_va=1800,
             # Confirme na etiqueta do nobreak (potência em W / VA).
             power_factor=0.7,
-            # O log de debug mostrou 25.0 fixo, em repouso e em teste.
-            reports_temperature=False,
+            # Em alguns aparelhos o campo vem fixo em 25.0; em outros (ex.: vídeo
+            # com NUT) mostra o valor real. Mantemos o sensor para o usuário avaliar.
+            reports_temperature=True,
             **_BANK_24V,
         ),
         UpsModel(

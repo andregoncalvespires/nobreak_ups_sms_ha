@@ -227,7 +227,7 @@ def test_megatec_diagnostic_queries_are_f_and_i_and_sms_has_none():
     assert create_protocol(PROTOCOL_SMS_BINARY, battery_low=None, battery_high=None).diagnostic_queries() == []
 
 
-def test_only_the_tsshara_model_hides_the_temperature():
-    assert MODELS["tsshara_xpro_1800va"].reports_temperature is False
+def test_all_models_report_the_temperature():
+    assert MODELS["tsshara_xpro_1800va"].reports_temperature is True
     assert MODELS["sms_pro_700va"].reports_temperature is True
     assert MODELS["megatec_generic"].reports_temperature is True

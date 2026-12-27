@@ -108,8 +108,9 @@ parar teste.
       custom_components.sms_nobreak: debug
   ```
 
-- **Temperatura:** alguns nobreaks (como o TS Shara XPro) enviam sempre `25.0`
-  no campo de temperatura. Para eles o sensor de temperatura não é criado.
+- **Temperatura:** o valor vem do 7º campo da resposta `Q1`, o mesmo que o NUT
+  lê. Alguns aparelhos enviam sempre `25.0` nesse campo (sem sensor real); se for
+  o seu caso, você pode desabilitar a entidade em Configurações → Entidades.
 
 ## Versões
 
